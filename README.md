@@ -1,5 +1,7 @@
 # UPI Guard — Payment Platform with Explainable Fraud Detection
 
+[![CI](https://github.com/1005Manasvi/upi_guard/actions/workflows/ci.yml/badge.svg)](https://github.com/1005Manasvi/upi_guard/actions/workflows/ci.yml)
+
 A UPI-style payment platform: users get a wallet and a UPI ID and send money to each other. Every transaction is scored by a fraud service that explains its decision, a transaction graph finds money-mule rings, and flagged cases go to a human review queue.
 
 ## Build phases
