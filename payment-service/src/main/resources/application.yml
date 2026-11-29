@@ -1,0 +1,35 @@
+spring:
+  application:
+    name: payment-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/upiguard}
+    username: ${DB_USER:upiguard}
+    password: ${DB_PASSWORD:upiguard_local}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+
+server:
+  port: 8080
+
+app:
+  jwt:
+    # Required: set the JWT_SECRET environment variable (at least 32 characters).
+    secret: ${JWT_SECRET}
+    ttl-minutes: 60
+  fraud:
+    url: ${FRAUD_URL:http://localhost:8000}
+    timeout-ms: 800
+    # Ring search and LLM reports are slower, offline calls with their own timeout.
+    intel-timeout-ms: 90000
+  rings:
+    scheduled: true
+    interval-ms: 300000   # scan every 5 minutes
+    window-hours: 72      # look at the last 3 days of payments
+  admin:
+    # Optional: creates an admin account at startup if both are set and the email is not registered yet.
+    email: ${ADMIN_EMAIL:}
+    password: ${ADMIN_PASSWORD:}

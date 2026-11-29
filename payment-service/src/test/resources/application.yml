@@ -1,0 +1,22 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:testdb;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    open-in-view: false
+  flyway:
+    enabled: false
+
+app:
+  jwt:
+    secret: test-only-secret-test-only-secret-1234
+    ttl-minutes: 60
+  fraud:
+    # Nothing listens here, so tests that don't mock FraudClient exercise the fail-open path.
+    url: http://127.0.0.1:1
+    timeout-ms: 200
+  rings:
+    scheduled: false
