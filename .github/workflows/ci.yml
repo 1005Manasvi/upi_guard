@@ -35,9 +35,42 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
 
-  # Builds all three images, so a broken Dockerfile or frontend build fails CI.
-  docker-images:
+  # Builds all images, starts the whole stack and runs the browser tests against it, so a broken
+  # Dockerfile, frontend build or cross-service flow fails CI.
+  e2e:
     runs-on: ubuntu-latest
+    env:
+      E2E_ADMIN_EMAIL: admin@e2e.test
+      E2E_ADMIN_PASSWORD: ci-only-admin-password
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose build
+      - name: Throwaway settings for this run
+        run: |
+          {
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)"
+            echo "JWT_SECRET=$(openssl rand -base64 48 | tr -d '\n')"
+            echo "ADMIN_EMAIL=$E2E_ADMIN_EMAIL"
+            echo "ADMIN_PASSWORD=$E2E_ADMIN_PASSWORD"
+          } > .env
+      - name: Build and start the stack
+        run: docker compose up -d --build --wait --wait-timeout 300
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Run browser tests
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test
+      - name: Backend logs on failure
+        if: failure()
+        run: docker compose logs --tail 200 payment-service fraud-service
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: e2e/playwright-report/
+          retention-days: 7

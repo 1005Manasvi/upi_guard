@@ -68,7 +68,18 @@ npm install; npm run dev
 
 Vite forwards `/api` to the backend on port 8080, so the browser sees a single origin and the backend needs no CORS setup. Log in with the admin account to get the review dashboard; any other account gets the wallet app.
 
-Tests: `mvn test` in `payment-service` and `.venv\Scripts\python -m pytest` in `fraud-service`. Most backend tests use in-memory H2 with the fraud service mocked. `PostgresMigrationTest` starts a throwaway PostgreSQL 16 in Docker (Testcontainers), applies every Flyway migration, validates the entities against it and makes a payment; it is skipped when Docker isn't running. GitHub Actions runs both test suites on every push (`.github/workflows/ci.yml`).
+Tests: `mvn test` in `payment-service` and `.venv\Scripts\python -m pytest` in `fraud-service`. Most backend tests use in-memory H2 with the fraud service mocked. `PostgresMigrationTest` starts a throwaway PostgreSQL 16 in Docker (Testcontainers), applies every Flyway migration, validates the entities against it and makes a payment; it is skipped when Docker isn't running. GitHub Actions runs both test suites on every push (`.github/workflows/ci.yml`), then builds the Docker images, starts the whole stack and runs the browser tests against it.
+
+Browser tests (Playwright, `e2e/`): with the stack running (`docker compose up -d`),
+
+```powershell
+cd e2e
+npm install; npx playwright install chromium
+$env:E2E_ADMIN_EMAIL = "admin@upiguard.local"; $env:E2E_ADMIN_PASSWORD = "<your ADMIN_PASSWORD>"
+npx playwright test
+```
+
+A real browser registers users, makes a normal payment (goes through) and a scam-like one (blocked, payer told nothing more), then logs in as admin, checks the case shows the SHAP reasons and confirms fraud. If the browser download fails, set `$env:PW_CHANNEL = "chrome"` to use the Chrome already installed.
 
 Retrain the model: `.venv\Scripts\python -m training.train` in `fraud-service` (writes `model/model.json` and `model/metrics.json`). Try the model on its own at http://localhost:8000/docs.
 
@@ -170,6 +181,8 @@ Token buckets in the backend (`payment-service/.../ratelimit/`), checked after a
 
 Limits are in `application.yml` (`app.rate-limit`).
 
+**Account lockout**: 5 wrong passwords for one account within 15 minutes, from any number of IPs, lock that account for 15 minutes (`app.login-lockout`). While locked, even the right password is refused with `429`. This covers what the per-IP limit can't: guesses spread over many IPs.
+
 ## Metrics
 
 Measured with `python scripts/bench.py` against the full Docker stack on a Windows laptop (Docker Desktop), so every payment goes through nginx → Spring Boot → fraud model → PostgreSQL:
@@ -181,7 +194,7 @@ Measured with `python scripts/bench.py` against the full Docker stack on a Windo
 | Rate limit, money (25 rapid top-ups from one user) | 20 allowed, 5 refused with 429 |
 | Rate limit, login (12 bad passwords from one IP) | refused with 429 once the 10/min bucket is empty |
 | Memory at rest | backend ~440 MB, fraud service ~410 MB, PostgreSQL ~70 MB, nginx ~20 MB |
-| Tests | 24 backend (JUnit) + 9 fraud service (pytest), plus a Docker image build, in CI on every push |
+| Tests | 33 backend (JUnit) + 9 fraud service (pytest) + 2 browser end-to-end (Playwright, against the full Docker stack), all in CI on every push |
 
 All payments in the benchmark go to one wallet, so they queue on that wallet's row lock; this is the worst case for a single merchant. Fraud model quality is in [Fraud model](#fraud-model-phase-2). Numbers are from one laptop, not a production load test.
 
@@ -218,3 +231,6 @@ All payments in the benchmark go to one wallet, so they queue on that wallet's r
 - **Health-checked startup order**: Compose starts the backend only after PostgreSQL accepts connections and the fraud model has loaded, and nginx only after the backend's readiness probe passes. Only the `health` actuator endpoint is exposed, without details.
 - **Small, non-root images**: multi-stage builds ship a JRE (not the JDK and Maven), the built frontend in nginx (not Node), and only the fraud service's serving code and model (not the training data). Containers run as non-root users.
 - **Strict security headers from nginx**: a Content-Security-Policy allowing only the app's own scripts, plus `nosniff`, `frame-ancestors 'none'` and no referrer, since the app loads nothing from third parties.
+- **Account lockout tracked per email, registered or not**: an unknown email locks exactly like a real one, so a lock never reveals which emails have accounts. The trade-off is that anyone can lock someone else out for 15 minutes by guessing wrong on purpose; the lock is short for that reason, and the per-IP limit caps how many accounts one attacker can lock.
+- **A locked account refuses even the right password**: otherwise the lock would only slow guessing down. While locked, the password isn't checked at all, which also spares the BCrypt work.
+- **Browser tests run against the real stack, not mocks**: the same Docker images users get, so they catch what unit tests can't, e.g. nginx routing, the frontend's handling of a 403 BLOCKED, and the admin seeing reasons the payer never sees.
