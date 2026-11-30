@@ -50,6 +50,9 @@ app:
     money:    { capacity: 20, period: 1m }   # per user: transfers and top-ups
     reports:  { capacity: 5,  period: 1m }   # per admin: LLM reports cost money, ring scans are heavy
     api:      { capacity: 120, period: 1m }  # per user (or IP): everything else
+  login-lockout:
+    max-failures: 5   # wrong passwords for one account (from any IP) within `duration`...
+    duration: 15m     # ...lock it for this long
   admin:
     # Optional: creates an admin account at startup if both are set and the email is not registered yet.
     email: ${ADMIN_EMAIL:}

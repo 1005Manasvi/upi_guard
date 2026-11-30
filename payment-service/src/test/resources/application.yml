@@ -29,3 +29,7 @@ app:
     money:    { capacity: 100000, period: 1m }
     reports:  { capacity: 100000, period: 1m }
     api:      { capacity: 100000, period: 1m }
+  # Shared test context: never lock. LoginLockoutTest sets a small limit.
+  login-lockout:
+    max-failures: 100000
+    duration: 15m
