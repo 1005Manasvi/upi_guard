@@ -11,14 +11,33 @@ A UPI-style payment platform: users get a wallet and a UPI ID and send money to 
 | 1 | Payment backend (Spring Boot + PostgreSQL): register/login (JWT), wallets, UPI IDs, safe transfers, duplicate-payment protection, history | ✅ Done |
 | 2 | Fraud service (Python FastAPI): transaction features, XGBoost model, SHAP explanations; backend scores every transfer | ✅ Done |
 | 3 | Mule-ring detection on the transaction graph + LLM-written investigation report + admin review queue | ✅ Done |
-| 4 | React frontend: user app (pay, history) and admin dashboard (flagged cases) | ⏳ |
-| 5 | Rate limiting, Docker Compose for everything, deployment, README with metrics, demo video | ⏳ |
+| 4 | React frontend: user app (pay, history) and admin dashboard (flagged cases) | ✅ Done |
+| 5 | Rate limiting, Docker Compose for everything, deployment, README with metrics, demo video | 🚧 In progress |
 
-## Run it (Windows PowerShell)
+## Run everything with Docker (quickest)
+
+```powershell
+Copy-Item .env.example .env   # then fill in JWT_SECRET and ADMIN_PASSWORD (instructions inside)
+docker compose up -d --build
+```
+
+Open http://localhost:3000. Compose starts PostgreSQL, the fraud service, the backend and nginx (serving the React app and forwarding `/api`), in dependency order using health checks. Only nginx is published, on localhost; the other services talk over the private compose network.
+
+## Deploy to a server
+
+On any Linux VM with Docker and a domain whose DNS points at it, set `DOMAIN` in `.env` and run:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
+The overlay adds Caddy as the only public entry point (ports 80/443, automatic Let's Encrypt HTTPS, HSTS) and removes the localhost port bindings. Request path: browser → Caddy → nginx → payment-service → fraud-service / PostgreSQL. Don't publish nginx directly to the internet without Caddy in front: the per-IP rate limits rely on the client IP that Caddy sets.
+
+## Run from source (Windows PowerShell)
 
 ```powershell
 # 1. Start PostgreSQL (only reachable from this laptop)
-docker compose up -d
+docker compose up -d postgres
 
 # 2. Set a JWT signing secret (random, at least 32 characters)
 $b = New-Object byte[] 48; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
@@ -39,6 +58,14 @@ $env:ADMIN_EMAIL = "admin@upiguard.local"; $env:ADMIN_PASSWORD = "choose-a-long-
 mvn spring-boot:run
 ```
 
+```powershell
+# 5. In a third terminal, start the frontend on http://localhost:5173 (first time: npm install)
+cd frontend
+npm install; npm run dev
+```
+
+Vite forwards `/api` to the backend on port 8080, so the browser sees a single origin and the backend needs no CORS setup. Log in with the admin account to get the review dashboard; any other account gets the wallet app.
+
 Tests: `mvn test` in `payment-service` and `.venv\Scripts\python -m pytest` in `fraud-service`. Most backend tests use in-memory H2 with the fraud service mocked. `PostgresMigrationTest` starts a throwaway PostgreSQL 16 in Docker (Testcontainers), applies every Flyway migration, validates the entities against it and makes a payment; it is skipped when Docker isn't running. GitHub Actions runs both test suites on every push (`.github/workflows/ci.yml`).
 
 Retrain the model: `.venv\Scripts\python -m training.train` in `fraud-service` (writes `model/model.json` and `model/metrics.json`). Try the model on its own at http://localhost:8000/docs.
@@ -50,6 +77,8 @@ With both services running (backend started with `ADMIN_EMAIL` / `ADMIN_PASSWORD
 ```powershell
 python scripts/demo.py --admin-email admin@upiguard.local --admin-password choose-a-long-password
 ```
+
+Against the Docker stack, add `--api http://127.0.0.1:3000/api`. (Use `127.0.0.1`, not `localhost`: on Windows, Python tries IPv6 first and loses about 2 seconds per request.)
 
 It makes everyday payments (allowed), sends almost a whole balance to an account created a minute earlier (blocked), runs a mule ring that forwards money in small chunks (each payment looks normal, the graph scan finds the ring), then shows the admin queue and the ring's investigation report.
 
@@ -118,6 +147,42 @@ The two detectors catch different things. In the end-to-end test, mules that cas
 
 An admin opens a case, asks for a report, and resolves it as `CONFIRMED_FRAUD` or `CLEARED`. The report is written by Claude (`claude-opus-5-5`) from facts the system has already computed: amounts, scores, SHAP reasons and ring statistics. Without an API key, or if the call fails, a template report is used instead.
 
+## Frontend (Phase 4)
+
+`frontend/` is React + Vite with React Router and no other runtime libraries.
+
+- **User app** (`pages/Home.jsx`): balance and UPI ID, demo top-up, pay form, paged history.
+- **Admin dashboard** (`pages/AdminQueue.jsx`, `pages/AdminCase.jsx`): queue tabs (open / confirmed / cleared), manual ring scan, case detail with SHAP reason bars (for a payment) or a paying wallets → mules → collectors view (for a ring), generate or rewrite the report, resolve.
+
+## Rate limiting (Phase 5)
+
+Token buckets in the backend (`payment-service/.../ratelimit/`), checked after authentication so each request is counted against the right caller. Over the limit the API returns `429` with a `Retry-After` header.
+
+| Rule | Counted per | Limit | Why |
+|---|---|---|---|
+| `POST /api/auth/login` | client IP | 10 / min | Slows password guessing |
+| `POST /api/auth/register` | client IP | 20 / min | Slows bulk creation of throwaway accounts (mule farms) |
+| `POST /api/transfers`, `/api/wallet/topup` | user | 20 / min | Caps how fast a stolen session can drain a wallet |
+| `POST /api/admin/cases/*/report`, `/api/admin/rings/scan` | user | 5 / min | Reports call a paid LLM API; scans read 72 hours of payments |
+| everything else under `/api` | user (or IP) | 120 / min | General abuse cap |
+
+Limits are in `application.yml` (`app.rate-limit`).
+
+## Metrics
+
+Measured with `python scripts/bench.py` against the full Docker stack on a Windows laptop (Docker Desktop), so every payment goes through nginx → Spring Boot → fraud model → PostgreSQL:
+
+| Metric | Value |
+|---|---|
+| Payment latency, end to end, including fraud scoring | p50 104 ms · p95 136 ms · p99 148 ms |
+| Throughput (10 users paying concurrently, all into one wallet) | ~90 payments/s |
+| Rate limit, money (25 rapid top-ups from one user) | 20 allowed, 5 refused with 429 |
+| Rate limit, login (12 bad passwords from one IP) | refused with 429 once the 10/min bucket is empty |
+| Memory at rest | backend ~440 MB, fraud service ~410 MB, PostgreSQL ~70 MB, nginx ~20 MB |
+| Tests | 24 backend (JUnit) + 9 fraud service (pytest), plus a Docker image build, in CI on every push |
+
+All payments in the benchmark go to one wallet, so they queue on that wallet's row lock; this is the worst case for a single merchant. Fraud model quality is in [Fraud model](#fraud-model-phase-2). Numbers are from one laptop, not a production load test.
+
 ## Design decisions (interview talking points)
 
 - **Money is stored in paise as whole numbers**, never as floating point, so ₹0.10 + ₹0.20 is exactly ₹0.30.
@@ -138,3 +203,16 @@ An admin opens a case, asks for a report, and resolves it as `CONFIRMED_FRAUD` o
 - **Graph scan off the payment path**: ring detection is a scheduled batch job, so it never adds latency to a payment. It is `synchronized` so a manual scan and the scheduled one can't insert the same ring twice; with several backend instances this would need a shared lock (e.g. ShedLock).
 - **Admins are created from config, not the API**: registration always creates USER accounts; `/api/admin/**` requires the ADMIN role in the JWT.
 - **No class re-weighting**: keeps scores meaningful as probabilities, so the 0.5 / 0.9 thresholds mean what they say. PR-AUC is reported instead of accuracy, since "always legit" would already be 97% accurate.
+- **One Idempotency-Key per intended payment in the UI**: the key is kept when a request fails with a network error or 5xx, so pressing Pay again replays the same payment instead of charging twice. It is dropped after a final answer (success, BLOCKED, validation error) or when the user edits the form.
+- **Amounts stay strings in the browser**: the form sends `"250.50"` as typed and the backend parses it to BigDecimal, so JavaScript floating point never touches money.
+- **The UI tells a blocked payer nothing more than the API does**: "blocked for your safety, no money left your wallet".
+- **Client-side role checks are navigation only**: the JWT's role picks which pages to show; every admin call is still checked by the backend.
+- **LLM reports are shown as plain text**, never inserted as HTML, so model output can't inject markup or scripts.
+- **The token is kept in sessionStorage**: it is gone when the tab closes, and the app logs out when the JWT expires. Any XSS could still read it; an httpOnly cookie would need CSRF protection on the backend.
+- **Token bucket rate limits, per user where possible**: a bucket allows a short burst, then paces requests at the refill rate. Logged-in calls are limited per JWT subject, so many users behind one office or mobile-carrier IP don't block each other; only login and register, where there is no user yet, go by IP.
+- **Limits run after authentication, not before**: an unauthenticated request to a protected endpoint is rejected (401) before it can use up anyone's bucket.
+- **The client IP can't be faked with a header**: Caddy overwrites `X-Forwarded-For` with the real address, nginx trusts it only from the private Docker network, and Tomcat (`forward-headers-strategy: native`) trusts nginx the same way. Reading the header blindly would let an attacker pick a new IP per request and skip the login limit.
+- **In-memory buckets, with idle ones swept away**: a fully refilled bucket behaves like a new one, so it is dropped and memory tracks only recent callers. With several backend instances the buckets would move to Redis so all instances share one count.
+- **Health-checked startup order**: Compose starts the backend only after PostgreSQL accepts connections and the fraud model has loaded, and nginx only after the backend's readiness probe passes. Only the `health` actuator endpoint is exposed, without details.
+- **Small, non-root images**: multi-stage builds ship a JRE (not the JDK and Maven), the built frontend in nginx (not Node), and only the fraud service's serving code and model (not the training data). Containers run as non-root users.
+- **Strict security headers from nginx**: a Content-Security-Policy allowing only the app's own scripts, plus `nosniff`, `frame-ancestors 'none'` and no referrer, since the app loads nothing from third parties.

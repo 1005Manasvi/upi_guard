@@ -20,3 +20,12 @@ app:
     timeout-ms: 200
   rings:
     scheduled: false
+  # Every MockMvc request comes from 127.0.0.1, so the shared test context uses limits that never trigger.
+  # RateLimitTest overrides them with small ones.
+  rate-limit:
+    enabled: true
+    login:    { capacity: 100000, period: 1m }
+    register: { capacity: 100000, period: 1m }
+    money:    { capacity: 100000, period: 1m }
+    reports:  { capacity: 100000, period: 1m }
+    api:      { capacity: 100000, period: 1m }

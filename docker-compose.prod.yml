@@ -1,0 +1,30 @@
+# Production overlay for a Linux server with a domain pointing at it:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Caddy is the only public entry point; it gets and renews a Let's Encrypt certificate for $DOMAIN.
+
+services:
+  caddy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env to the hostname that points at this server}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+
+  frontend:
+    ports: !reset []
+
+  postgres:
+    ports: !reset []
+
+volumes:
+  caddy_data:
+  caddy_config:

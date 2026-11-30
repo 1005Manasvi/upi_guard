@@ -14,6 +14,7 @@ import argparse
 import json
 import random
 import sys
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -30,19 +31,26 @@ class Api:
         if token:
             headers["Authorization"] = f"Bearer {token}"
         if idempotent:
+            # One key per intended payment, reused if the request is retried after a 429.
             headers["Idempotency-Key"] = str(uuid.uuid4())
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
-        try:
-            with urllib.request.urlopen(req, timeout=120) as r:
-                return r.status, json.loads(r.read() or b"null")
-        except urllib.error.HTTPError as e:
-            return e.code, json.loads(e.read() or b"null")
+        for _ in range(3):
+            req = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    return r.status, json.loads(r.read() or b"null")
+            except urllib.error.HTTPError as e:
+                if e.code != 429:
+                    return e.code, json.loads(e.read() or b"null")
+                wait = int(e.headers.get("Retry-After", "5"))
+                print(f"   (rate limited on {path}, waiting {wait}s as the server asked)")
+                time.sleep(wait)
+        return 429, None
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--api", default="http://localhost:8080/api")
+    p.add_argument("--api", default="http://127.0.0.1:8080/api")
     p.add_argument("--admin-email", required=True)
     p.add_argument("--admin-password", required=True)
     args = p.parse_args()

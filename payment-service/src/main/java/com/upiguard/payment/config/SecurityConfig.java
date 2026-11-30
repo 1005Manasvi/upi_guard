@@ -32,6 +32,8 @@ public class SecurityConfig {
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/auth/**", "/error").permitAll()
+                        // Container health checks; only "health" is exposed, without details.
+                        .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         // The JWT's "scope" claim (USER or ADMIN) becomes the SCOPE_ authority.
                         .requestMatchers("/api/admin/**").hasAuthority("SCOPE_ADMIN")
                         .anyRequest().authenticated())

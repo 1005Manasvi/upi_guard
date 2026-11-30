@@ -14,6 +14,20 @@ spring:
 
 server:
   port: 8080
+  # Behind nginx: take the client IP from X-Forwarded-For, but only from trusted internal proxies
+  # (Tomcat's default list: 10/8, 172.16/12, 192.168/16, 127/8). Used by the per-IP rate limits.
+  forward-headers-strategy: native
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
 
 app:
   jwt:
@@ -29,6 +43,13 @@ app:
     scheduled: true
     interval-ms: 300000   # scan every 5 minutes
     window-hours: 72      # look at the last 3 days of payments
+  rate-limit:
+    enabled: true
+    login:    { capacity: 10, period: 1m }   # per client IP: slows password guessing
+    register: { capacity: 20, period: 1m }   # per client IP: slows bulk account creation (mule farms)
+    money:    { capacity: 20, period: 1m }   # per user: transfers and top-ups
+    reports:  { capacity: 5,  period: 1m }   # per admin: LLM reports cost money, ring scans are heavy
+    api:      { capacity: 120, period: 1m }  # per user (or IP): everything else
   admin:
     # Optional: creates an admin account at startup if both are set and the email is not registered yet.
     email: ${ADMIN_EMAIL:}

@@ -34,3 +34,10 @@ jobs:
           cache-dependency-path: fraud-service/requirements.txt
       - run: pip install -r requirements.txt
       - run: python -m pytest -q
+
+  # Builds all three images, so a broken Dockerfile or frontend build fails CI.
+  docker-images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build

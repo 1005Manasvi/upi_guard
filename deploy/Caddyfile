@@ -1,0 +1,7 @@
+{$DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	# Caddy ignores any X-Forwarded-For the client sends and sets it to the real client IP;
+	# nginx trusts it (set_real_ip_from) so the backend's per-IP rate limits see real clients.
+	reverse_proxy frontend:80
+}
