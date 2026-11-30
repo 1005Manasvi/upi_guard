@@ -68,6 +68,16 @@ def _rupees(paise) -> str:
     return f"₹{int(paise) / 100:,.2f}"
 
 
+def _wallets(ids) -> str:
+    """[8] -> 'collector wallet 8'; [8, 9, 12] -> 'collector wallets 8, 9 and 12'."""
+    ids = [str(i) for i in ids]
+    if not ids:
+        return "collector wallets"
+    if len(ids) == 1:
+        return f"collector wallet {ids[0]}"
+    return f"collector wallets {', '.join(ids[:-1])} and {ids[-1]}"
+
+
 def template_report(req: ReportRequest) -> str:
     f = req.facts
     if req.kind == "TRANSACTION":
@@ -85,11 +95,12 @@ def template_report(req: ReportRequest) -> str:
         f"- Wallet {m['wallet']}: {m['distinct_senders']} senders, received {_rupees(m['received_paise'])}, "
         f"forwarded {_rupees(m['forwarded_paise'])} after {m['hours_to_first_forward']} h"
         for m in f.get("mules", []))
+    n_mules, n_victims = len(f.get("mules", [])), len(f.get("victims", []))
     return (
         "## Summary\n"
-        f"{len(f.get('mules', []))} suspected mule accounts received money from {len(f.get('victims', []))} "
-        f"wallets and passed {_rupees(f.get('paise_to_collectors', 0))} to collector wallets "
-        f"{f.get('collectors')}.\n\n"
+        f"{n_mules} suspected mule {'account' if n_mules == 1 else 'accounts'} received money from "
+        f"{n_victims} {'wallet' if n_victims == 1 else 'wallets'} and passed "
+        f"{_rupees(f.get('paise_to_collectors', 0))} to {_wallets(f.get('collectors') or [])}.\n\n"
         f"## Evidence\n{mules}\n\n"
         "## Suggested next steps\n- Review KYC of the mule and collector wallets.\n"
         "- Contact the paying wallets to check whether they were scammed.\n"

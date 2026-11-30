@@ -65,6 +65,12 @@ def to_features(ctx: TransactionContext) -> list[float]:
     ]
 
 
+def _count(value: float, one: str, many: str) -> str:
+    """'1 payment', '3 payments': the number rounded the way it is shown, with the matching word."""
+    n = round(value)
+    return f"{n} {one if n == 1 else many}"
+
+
 def describe(feature: str, value: float) -> str:
     """Plain-English sentence for one feature value, shown to a reviewer."""
     if math.isnan(value):
@@ -74,10 +80,12 @@ def describe(feature: str, value: float) -> str:
         "amount_vs_avg": lambda v: f"Amount is {v:.1f}x the sender's 30-day average",
         "balance_used_ratio": lambda v: f"Payment uses {v:.0%} of the wallet balance",
         "hour_ist": lambda v: f"Sent at {int(v):02d}:00 IST",
-        "sender_account_age_days": lambda v: f"Sender account is {v:.0f} days old",
-        "sender_tx_count_30d": lambda v: f"Sender made {v:.0f} payments in the last 30 days",
-        "sender_tx_count_1h": lambda v: f"Sender tried {v:.0f} other payments in the last hour",
+        "sender_account_age_days": lambda v: f"Sender account is {_count(v, 'day', 'days')} old",
+        "sender_tx_count_30d": lambda v: f"Sender made {_count(v, 'payment', 'payments')} in the last 30 days",
+        "sender_tx_count_1h": lambda v: f"Sender tried {_count(v, 'other payment', 'other payments')} in the last hour",
         "new_receiver": lambda v: "First payment to this receiver" if v else "Sender has paid this receiver before",
-        "receiver_account_age_days": lambda v: f"Receiver account is {v:.1f} days old",
-        "receiver_distinct_senders_24h": lambda v: f"Receiver got money from {v:.0f} different people in 24 hours",
+        "receiver_account_age_days": lambda v: (f"Receiver account is {v:.1f} days old" if v < 2
+                                                else f"Receiver account is {_count(v, 'day', 'days')} old"),
+        "receiver_distinct_senders_24h": lambda v: (f"Receiver got money from {_count(v, 'person', 'different people')}"
+                                                    " in 24 hours"),
     }[feature](value)
