@@ -21,6 +21,8 @@ Copy-Item .env.example .env   # then fill in JWT_SECRET and ADMIN_PASSWORD (inst
 docker compose up -d --build
 ```
 
+If the build stops with `additional privileges requested: pass "--allow=fs.read=..."` (Docker Compose v5 on Windows), turn off Compose's bake builder for that terminal with `$env:COMPOSE_BAKE = "false"` and run the command again.
+
 Open http://localhost:3000. Compose starts PostgreSQL, the fraud service, the backend and nginx (serving the React app and forwarding `/api`), in dependency order using health checks. Only nginx is published, on localhost; the other services talk over the private compose network.
 
 ## Deploy to a server
@@ -45,7 +47,7 @@ $env:JWT_SECRET = [Convert]::ToBase64String($b)
 
 # 3. Start the fraud service on http://localhost:8000 (first time: create the venv)
 cd fraud-service
-py -3.12 -m venv .venv; .venv\Scripts\pip install -r requirements.txt
+py -3.12 -m venv .venv; .venv\Scripts\pip install -r requirements-dev.txt
 .venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 # Optional: let Claude write investigation reports (without a key, a plain template report is used)

@@ -35,7 +35,13 @@ public class AdminBootstrap implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        if (email.isEmpty() || password.isEmpty() || users.existsByEmail(email)) {
+        if (email.isEmpty() || password.isEmpty()) {
+            return;
+        }
+        if (users.existsByEmail(email)) {
+            // Never overwrite an existing account's password from config: say so instead of failing silently.
+            log.warn("Admin account {} already exists, so ADMIN_PASSWORD was ignored. Log in with that account's "
+                    + "existing password, or set ADMIN_EMAIL to a new address.", email);
             return;
         }
         if (password.length() < 12) {

@@ -1,0 +1,5 @@
+# Everything for local development: serving + training (scikit-learn) + tests.
+-r requirements.txt
+scikit-learn==1.6.0
+pytest==8.3.4
+httpx==0.28.1
