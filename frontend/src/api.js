@@ -41,7 +41,14 @@ export async function api(path, { method = 'GET', body, headers = {} } = {}) {
   });
 
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    // Not JSON: a proxy error page (502/504) rather than an answer from the backend.
+    if (res.ok) throw new ApiError(res.status, { detail: 'Unexpected response from the server.' });
+    data = { detail: `The server is temporarily unavailable (${res.status}). Please try again in a moment.` };
+  }
 
   if (res.status === 401 && token) onUnauthorized();
   if (!res.ok) throw new ApiError(res.status, data);
