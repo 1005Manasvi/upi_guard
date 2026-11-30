@@ -1,6 +1,7 @@
 {
   "name": "upiguard-e2e",
   "private": true,
+  "type": "module",
   "description": "Browser tests against the full running stack (docker compose up).",
   "scripts": {
     "test": "playwright test"

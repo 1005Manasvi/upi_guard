@@ -4,6 +4,16 @@
 
 A UPI-style payment platform: users get a wallet and a UPI ID and send money to each other. Every transaction is scored by a fraud service that explains its decision, a transaction graph finds money-mule rings, and flagged cases go to a human review queue.
 
+**[▶ Watch the 30-second walkthrough](docs/walkthrough.webm)** (recorded automatically by Playwright on the full Docker stack)
+
+| A scam-like payment is blocked; the payer is told nothing more | The reviewer sees why (SHAP reasons) |
+|---|---|
+| ![Blocked payment](docs/screenshots/02-payment-blocked.png) | ![Case with SHAP reasons](docs/screenshots/04-case-shap-reasons.png) |
+| **The review queue, most urgent first** | **A mule ring found by the graph scan** |
+| ![Review queue](docs/screenshots/03-review-queue.png) | ![Mule ring](docs/screenshots/05-mule-ring.png) |
+
+Screenshots and video are made by `e2e/capture/` against a stack seeded with `scripts/demo.py`; re-run it to refresh them.
+
 ## Build phases
 
 | Phase | What gets built | Status |
@@ -12,7 +22,7 @@ A UPI-style payment platform: users get a wallet and a UPI ID and send money to 
 | 2 | Fraud service (Python FastAPI): transaction features, XGBoost model, SHAP explanations; backend scores every transfer | ✅ Done |
 | 3 | Mule-ring detection on the transaction graph + LLM-written investigation report + admin review queue | ✅ Done |
 | 4 | React frontend: user app (pay, history) and admin dashboard (flagged cases) | ✅ Done |
-| 5 | Rate limiting, Docker Compose for everything, deployment, README with metrics, demo video | 🚧 In progress |
+| 5 | Rate limiting and account lockout, Docker Compose for everything, production deploy config (Caddy + HTTPS), browser end-to-end tests, measured metrics, screenshots and walkthrough video | ✅ Done |
 
 ## Run everything with Docker (quickest)
 
@@ -26,6 +36,8 @@ If the build stops with `additional privileges requested: pass "--allow=fs.read=
 Open http://localhost:3000. Compose starts PostgreSQL, the fraud service, the backend and nginx (serving the React app and forwarding `/api`), in dependency order using health checks. Only nginx is published, on localhost; the other services talk over the private compose network.
 
 ## Deploy to a server
+
+Deployment-ready, not currently hosted. To host it yourself:
 
 On any Linux VM with Docker and a domain whose DNS points at it, set `DOMAIN` in `.env` and run:
 
