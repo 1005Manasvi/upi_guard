@@ -62,10 +62,16 @@ public class PaymentTransaction {
     @Column(name = "fraud_model_version", length = 40)
     private String fraudModelVersion;
 
+    /** The raw facts sent to the fraud service (JSON), kept so a resolved case can become a training example. */
+    @Column(name = "fraud_features", length = 2000)
+    private String fraudFeatures;
+
     protected PaymentTransaction() {
     }
 
-    public void recordFraudCheck(Double score, FraudDecision decision, String reasonsJson, String modelVersion) {
+    public void recordFraudCheck(Double score, FraudDecision decision, String reasonsJson, String modelVersion,
+                                 String featuresJson) {
+        this.fraudFeatures = featuresJson;
         this.fraudScore = score;
         this.fraudDecision = decision;
         this.fraudReasons = reasonsJson;
@@ -130,5 +136,9 @@ public class PaymentTransaction {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public String getFraudFeatures() {
+        return fraudFeatures;
     }
 }

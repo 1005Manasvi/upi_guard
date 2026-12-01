@@ -21,12 +21,16 @@ public class FraudCheck {
         this.transactions = transactions;
     }
 
-    public FraudResult assess(Long senderId, Long receiverId, long amountPaise) {
+    /** What was asked (the features) and what the fraud service answered. */
+    public record Assessment(FraudRequest features, FraudResult result) {
+    }
+
+    public Assessment assess(Long senderId, Long receiverId, long amountPaise) {
         Instant now = Instant.now();
         Instant monthAgo = now.minus(30, ChronoUnit.DAYS);
         Double avg = transactions.averageSentSince(senderId, monthAgo);
 
-        return client.score(new FraudRequest(
+        FraudRequest features = new FraudRequest(
                 amountPaise,
                 now,
                 wallets.findBalancePaise(senderId),
@@ -36,6 +40,7 @@ public class FraudCheck {
                 transactions.countBySenderWalletIdAndCreatedAtAfter(senderId, now.minus(1, ChronoUnit.HOURS)),
                 wallets.findOwnerCreatedAt(receiverId),
                 transactions.hasPaidBefore(senderId, receiverId),
-                transactions.countDistinctSendersSince(receiverId, now.minus(24, ChronoUnit.HOURS))));
+                transactions.countDistinctSendersSince(receiverId, now.minus(24, ChronoUnit.HOURS)));
+        return new Assessment(features, client.score(features));
     }
 }

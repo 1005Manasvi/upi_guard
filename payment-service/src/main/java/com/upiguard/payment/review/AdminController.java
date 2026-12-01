@@ -1,5 +1,6 @@
 package com.upiguard.payment.review;
 
+import com.upiguard.payment.ledger.Reconciliation;
 import com.upiguard.payment.review.CaseViews.CaseDetail;
 import com.upiguard.payment.review.CaseViews.CaseSummary;
 import com.upiguard.payment.review.CaseViews.ResolveRequest;
@@ -25,10 +26,15 @@ public class AdminController {
 
     private final ReviewQueue queue;
     private final RingScanner scanner;
+    private final Reconciliation reconciliation;
+    private final TrainingLabels trainingLabels;
 
-    public AdminController(ReviewQueue queue, RingScanner scanner) {
+    public AdminController(ReviewQueue queue, RingScanner scanner, Reconciliation reconciliation,
+                           TrainingLabels trainingLabels) {
         this.queue = queue;
         this.scanner = scanner;
+        this.reconciliation = reconciliation;
+        this.trainingLabels = trainingLabels;
     }
 
     @GetMapping("/cases")
@@ -58,5 +64,17 @@ public class AdminController {
     @PostMapping("/rings/scan")
     public RingScanner.ScanResult scanNow() {
         return scanner.scan();
+    }
+
+    /** Resolved cases as labelled training data for the fraud model (see fraud-service/training/retrain.py). */
+    @GetMapping("/training-labels")
+    public TrainingLabels.Export trainingLabels() {
+        return trainingLabels.export();
+    }
+
+    /** Checks the books now: cached balances vs ledger sums, and every journal summing to zero. */
+    @GetMapping("/ledger/reconciliation")
+    public Reconciliation.Report reconcile() {
+        return reconciliation.run();
     }
 }

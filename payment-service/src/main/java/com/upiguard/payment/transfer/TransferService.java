@@ -6,7 +6,9 @@ import com.upiguard.payment.common.ApiException;
 import com.upiguard.payment.common.Money;
 import com.upiguard.payment.fraud.FraudCheck;
 import com.upiguard.payment.fraud.FraudDecision;
+import com.upiguard.payment.fraud.FraudRequest;
 import com.upiguard.payment.fraud.FraudResult;
+import com.upiguard.payment.ledger.Ledger;
 import com.upiguard.payment.review.ReviewQueue;
 import com.upiguard.payment.transfer.dto.TransactionResponse;
 import com.upiguard.payment.transfer.dto.TransferRequest;
@@ -34,14 +36,16 @@ public class TransferService {
     private final FraudCheck fraudCheck;
     private final ObjectMapper json;
     private final ReviewQueue reviewQueue;
+    private final Ledger ledger;
 
     public TransferService(WalletRepository wallets, TransactionRepository transactions,
-                           FraudCheck fraudCheck, ObjectMapper json, ReviewQueue reviewQueue) {
+                           FraudCheck fraudCheck, ObjectMapper json, ReviewQueue reviewQueue, Ledger ledger) {
         this.wallets = wallets;
         this.transactions = transactions;
         this.fraudCheck = fraudCheck;
         this.json = json;
         this.reviewQueue = reviewQueue;
+        this.ledger = ledger;
     }
 
     @Transactional
@@ -64,12 +68,13 @@ public class TransferService {
         }
 
         // Score before taking row locks, so a slow fraud call never holds other payments up.
-        FraudResult fraud = fraudCheck.assess(senderId, receiverId, amountPaise);
+        FraudCheck.Assessment assessment = fraudCheck.assess(senderId, receiverId, amountPaise);
+        FraudResult fraud = assessment.result();
         if (fraud.decision() == FraudDecision.BLOCK) {
             // Saved and returned, not thrown: an exception would roll back this record,
             // and the review queue needs to see blocked attempts.
             PaymentTransaction blocked = save(senderId, receiverId, amountPaise, TransactionStatus.BLOCKED,
-                    request, idempotencyKey, fraud);
+                    request, idempotencyKey, assessment);
             return new TransferResult(toResponse(blocked, senderId, toUpiId), false);
         }
 
@@ -84,18 +89,32 @@ public class TransferService {
 
         // ALLOW, REVIEW and UNSCORED payments go through; REVIEW/UNSCORED ones are flagged for a human.
         PaymentTransaction tx = save(senderId, receiverId, amountPaise, TransactionStatus.SUCCESS,
-                request, idempotencyKey, fraud);
+                request, idempotencyKey, assessment);
+        // Same DB transaction as the balance updates: the ledger and the cached balances commit together.
+        // Blocked payments never reach here, so they move no money and write no entries.
+        ledger.postTransfer(tx.getId(), senderId, receiverId, amountPaise);
         return new TransferResult(toResponse(tx, senderId, receiver.getUpiId()), false);
     }
 
     private PaymentTransaction save(Long senderId, Long receiverId, long amountPaise, TransactionStatus status,
-                                    TransferRequest request, String idempotencyKey, FraudResult fraud) {
+                                    TransferRequest request, String idempotencyKey,
+                                    FraudCheck.Assessment assessment) {
+        FraudResult fraud = assessment.result();
         PaymentTransaction tx = new PaymentTransaction(senderId, receiverId, amountPaise, status,
                 blankToNull(request.note()), idempotencyKey);
-        tx.recordFraudCheck(fraud.score(), fraud.decision(), toJson(fraud.reasons()), fraud.modelVersion());
+        tx.recordFraudCheck(fraud.score(), fraud.decision(), toJson(fraud.reasons()), fraud.modelVersion(),
+                toJson(assessment.features()));
         PaymentTransaction saved = transactions.saveAndFlush(tx);
         reviewQueue.openIfFlagged(saved); // same DB transaction: payment and case commit together
         return saved;
+    }
+
+    private String toJson(FraudRequest features) {
+        try {
+            return json.writeValueAsString(features);
+        } catch (JsonProcessingException e) {
+            return null; // only used for retraining later, never worth failing a payment over
+        }
     }
 
     private String toJson(List<FraudResult.Reason> reasons) {

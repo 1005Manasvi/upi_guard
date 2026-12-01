@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 
 /*
  * Updates are single targeted UPDATE statements, not "load entity, change it, save it". Report generation
@@ -22,6 +23,8 @@ public interface ReviewCaseRepository extends JpaRepository<ReviewCase, Long> {
     Page<ReviewCase> findByStatusOrderByPriorityDescCreatedAtAsc(ReviewCase.Status status, Pageable pageable);
 
     boolean existsByRingFingerprint(String fingerprint);
+
+    List<ReviewCase> findByStatusIn(List<ReviewCase.Status> statuses);
 
     /** Returns 0 if the case is already resolved, so two admins can't both resolve it. */
     @Modifying(clearAutomatically = true)
