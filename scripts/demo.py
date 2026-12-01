@@ -41,7 +41,11 @@ class Api:
                     return r.status, json.loads(r.read() or b"null")
             except urllib.error.HTTPError as e:
                 if e.code != 429:
-                    return e.code, json.loads(e.read() or b"null")
+                    raw = e.read() or b"null"
+                    try:
+                        return e.code, json.loads(raw)
+                    except json.JSONDecodeError:  # a proxy error page (e.g. 502 while the backend starts)
+                        return e.code, {"detail": f"HTTP {e.code} from the proxy; is payment-service up?"}
                 wait = int(e.headers.get("Retry-After", "5"))
                 print(f"   (rate limited on {path}, waiting {wait}s as the server asked)")
                 time.sleep(wait)

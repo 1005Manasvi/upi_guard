@@ -93,7 +93,7 @@ npx playwright test
 
 A real browser registers users, makes a normal payment (goes through) and a scam-like one (blocked, payer told nothing more), then logs in as admin, checks the case shows the SHAP reasons and confirms fraud. If the browser download fails, set `$env:PW_CHANNEL = "chrome"` to use the Chrome already installed.
 
-Retrain the model: `.venv\Scripts\python -m training.train` in `fraud-service` (writes `model/model.json` and `model/metrics.json`). Try the model on its own at http://localhost:8000/docs.
+Retrain the model: `.venv\Scripts\python -m training.train` in `fraud-service` (writes `model/model.json` and `model/metrics.json`); with reviewer labels, see [Learning from reviewers](#learning-from-reviewers-feedback-loop). Try the model on its own at http://localhost:8000/docs.
 
 ## Demo in one command
 
@@ -139,21 +139,33 @@ Invoke-RestMethod "$api/wallet" -Headers $h         # balance: 749.50
 | POST | `/api/admin/cases/{id}/report` | Admin JWT | Write (or rewrite) the investigation report |
 | POST | `/api/admin/cases/{id}/resolve` | Admin JWT | `{"outcome":"CONFIRMED_FRAUD"\|"CLEARED","note":"..."}`; 409 if already resolved |
 | POST | `/api/admin/rings/scan` | Admin JWT | Run the mule-ring scan now (it also runs every 5 minutes) |
+| GET | `/api/admin/training-labels` | Admin JWT | Resolved cases as labelled training data: payment-time features + verdict |
+| GET | `/api/admin/ledger/reconciliation` | Admin JWT | Check the books now: every wallet balance equals its ledger entries, every journal sums to zero (also runs nightly at 02:30 IST) |
 
 Fraud service (internal, localhost only): `POST /score` takes the payment context and returns `score`, `decision` (`ALLOW` / `REVIEW` / `BLOCK`), the top SHAP `reasons` and `model_version`. `POST /rings` takes payment edges and returns mule rings; `POST /report` writes a case report.
 
 ## Fraud model (Phase 2)
 
-Trained on 60,000 synthetic payments (3.3% fraud) built from four patterns in public RBI/NPCI advisories: account takeover, money mules, social-engineering scams and throwaway new accounts. Legit traffic overlaps on purpose (merchants, rent payments, new contacts), and some fraud is subtle. Test-set results (`fraud-service/model/metrics.json`):
+Trained on 60,000 synthetic payments (3.3% fraud) built from four patterns in public RBI/NPCI advisories: account takeover, money mules, social-engineering scams and throwaway new accounts. Legit traffic overlaps on purpose (merchants, rent payments, new contacts), and some fraud is subtle. The test set is the **newest 20%** of payments (the last ~12 of 60 days), not a random 20%: a model always scores payments that happen after the ones it learned from, and a random split lets it peek at the future. Results (`fraud-service/model/metrics.json`):
 
-| Metric | Value |
-|---|---|
-| PR-AUC | 0.889 |
-| ROC-AUC | 0.969 |
-| At REVIEW threshold (0.5) | 92% precision, 77% recall |
-| At BLOCK threshold (0.9) | 98% precision, 64% recall |
+| Metric | Time split (current) | Random split (earlier) |
+|---|---|---|
+| PR-AUC | 0.882 | 0.889 |
+| ROC-AUC | 0.967 | 0.969 |
+| At REVIEW threshold (0.5) | 90% precision, 78% recall | 92% precision, 77% recall |
+| At BLOCK threshold (0.9) | 97% precision, 61% recall | 98% precision, 64% recall |
 
 These numbers come from synthetic data and only show that the pipeline works; they are not a claim about real-world fraud.
+
+## Learning from reviewers (feedback loop)
+
+Every reviewer decision becomes training data, and a retrained model only goes live if it beats the current one.
+
+1. **Features are kept with each payment**: the exact raw facts sent for scoring (amounts, counts, account ages; no names or UPI IDs) are stored in `transactions.fraud_features`, so a verdict reached days later is paired with what the model saw at payment time, not with recomputed values.
+2. **Export**: `GET /api/admin/training-labels` (or `python scripts/export_labels.py --admin-email ... --admin-password ... --out labels.json`) returns features + verdict: 1 = confirmed fraud, 0 = cleared. A resolved ring labels each of its payments; a payment's own case overrides its ring's verdict.
+3. **Champion vs challenger**: `python -m training.retrain --labels labels.json` trains a challenger on the synthetic training data plus the older 70% of reviewer labels (each weighted 5×, since a real verdict is worth more than a synthetic row). Champion and challenger are tested on data neither trained on: the newest synthetic payments and the newest 30% of verdicts. The challenger is promoted (`--promote`) only if it is not worse on either; the old model is archived in `model/archive/`, and every run is logged in `model/registry.json`.
+
+In a local run with 31 reviewer labels, the champion flagged legitimate high-frequency payments that reviewers had cleared (log loss 1.09 on held-out verdicts); the challenger, having learned from earlier "cleared" verdicts, scored 0.035 on the same unseen payments while matching the champion on synthetic data (PR-AUC 0.8825 vs 0.8818). Nine held-out verdicts is far too few to trust in production; the promotion rule and registry are what scale.
 
 | Decision | What happens to the payment |
 |---|---|
@@ -178,6 +190,22 @@ An admin opens a case, asks for a report, and resolves it as `CONFIRMED_FRAUD` o
 
 - **User app** (`pages/Home.jsx`): balance and UPI ID, demo top-up, pay form, paged history.
 - **Admin dashboard** (`pages/AdminQueue.jsx`, `pages/AdminCase.jsx`): queue tabs (open / confirmed / cleared), manual ring scan, case detail with SHAP reason bars (for a payment) or a paying wallets → mules → collectors view (for a ring), generate or rewrite the report, resolve.
+
+## Double-entry ledger
+
+Every money movement is recorded in `ledger_entries` as a **journal** whose entries sum to zero, the way banks keep books:
+
+| Movement | Entries (amounts signed from each account's point of view) |
+|---|---|
+| Transfer ₹250 Asha → Bala | Asha's wallet −25,000 paise · Bala's wallet +25,000 paise |
+| Top-up ₹500 | `bank_topups` (external) −50,000 · wallet +50,000 |
+| Blocked or failed payment | nothing: no money moved |
+
+- **The ledger is the source of truth**; `wallets.balance_paise` is a cached copy for fast reads and row locks, updated in the same database transaction, so the two can't drift apart on a crash.
+- **Append-only**: a PostgreSQL trigger rejects any `UPDATE` or `DELETE` on ledger entries. Mistakes are fixed with a new reversing journal, so history can't be rewritten.
+- **Reconciliation** (nightly, and `GET /api/admin/ledger/reconciliation`) proves that every wallet's cached balance equals the sum of its entries and that no journal creates or destroys money. A balance edited directly in the database is reported (there's a test that does exactly that).
+- **Migration of existing money**: `V4__ledger.sql` gives every funded wallet an opening-balance journal (against an `opening_balances` account), so the books balance from day one. On the local development database: 154 wallets, ₹28.75 lakh, 0 mismatches after migrating.
+- **Tested under real contention**: 8 threads send 400 payments in every direction between 5 wallets on real PostgreSQL. No deadlocks, total money unchanged, reconciliation clean.
 
 ## Rate limiting (Phase 5)
 
@@ -206,14 +234,16 @@ Measured with `python scripts/bench.py` against the full Docker stack on a Windo
 | Rate limit, money (25 rapid top-ups from one user) | 20 allowed, 5 refused with 429 |
 | Rate limit, login (12 bad passwords from one IP) | refused with 429 once the 10/min bucket is empty |
 | Memory at rest | backend ~440 MB, fraud service ~410 MB, PostgreSQL ~70 MB, nginx ~20 MB |
-| Tests | 33 backend (JUnit) + 9 fraud service (pytest) + 2 browser end-to-end (Playwright, against the full Docker stack), all in CI on every push |
+| Tests | 42 backend (JUnit) + 16 fraud service (pytest) + 2 browser end-to-end (Playwright, against the full Docker stack), all in CI on every push |
 
 All payments in the benchmark go to one wallet, so they queue on that wallet's row lock; this is the worst case for a single merchant. Fraud model quality is in [Fraud model](#fraud-model-phase-2). Numbers are from one laptop, not a production load test.
 
 ## Design decisions (interview talking points)
 
 - **Money is stored in paise as whole numbers**, never as floating point, so ₹0.10 + ₹0.20 is exactly ₹0.30.
-- **Transfers are atomic**: the debit, credit and transaction record happen in one database transaction, so a crash halfway changes nothing.
+- **Transfers are atomic**: the debit, credit, ledger journal and transaction record happen in one database transaction, so a crash halfway changes nothing.
+- **Double-entry ledger, not just a balance column**: a balance that is only ever edited in place can't explain itself. Immutable journals that sum to zero give a full audit trail, and a reconciliation can prove no money appeared or vanished. The balance column stays as a cache because summing a wallet's history on every payment would get slower forever.
+- **Reconciliation reads one snapshot**: it runs at REPEATABLE READ, so payments committing while it runs can't produce false alarms.
 - **Row locks in a fixed order**: both wallets are locked with `SELECT ... FOR UPDATE`, lowest ID first, so two simultaneous transfers A→B and B→A cannot deadlock.
 - **Locks are taken before balances are read**: wallets are looked up by ID only, then loaded with the lock, so the code never works with a stale balance.
 - **Idempotency keys**: a retried request with the same key returns the original transaction instead of charging twice. A database unique constraint catches two identical requests that arrive at the same moment.
@@ -229,6 +259,9 @@ All payments in the benchmark go to one wallet, so they queue on that wallet's r
 - **Payment and case commit together**: a flagged payment opens its case in the same database transaction, so there is never a REVIEW payment without a case.
 - **Graph scan off the payment path**: ring detection is a scheduled batch job, so it never adds latency to a payment. It is `synchronized` so a manual scan and the scheduled one can't insert the same ring twice; with several backend instances this would need a shared lock (e.g. ShedLock).
 - **Admins are created from config, not the API**: registration always creates USER accounts; `/api/admin/**` requires the ADMIN role in the JWT.
+- **Time-based test split**: random splits overstate accuracy for anything that drifts over time; testing on the newest payments cost 0.007 PR-AUC here and is the number that would hold up.
+- **Features frozen at payment time**: recomputing features when a case is resolved would leak later information (e.g. the receiver's activity after the payment) into training. Storing the exact request avoids that and keeps training and serving identical.
+- **A model must earn its promotion**: retraining never replaces the live model blindly. It must not be worse on held-out synthetic data or on held-out real verdicts, and every comparison is recorded, so a bad label batch can't quietly degrade fraud detection.
 - **No class re-weighting**: keeps scores meaningful as probabilities, so the 0.5 / 0.9 thresholds mean what they say. PR-AUC is reported instead of accuracy, since "always legit" would already be 97% accurate.
 - **One Idempotency-Key per intended payment in the UI**: the key is kept when a request fails with a network error or 5xx, so pressing Pay again replays the same payment instead of charging twice. It is dropped after a final answer (success, BLOCKED, validation error) or when the user edits the form.
 - **Amounts stay strings in the browser**: the form sends `"250.50"` as typed and the backend parses it to BigDecimal, so JavaScript floating point never touches money.

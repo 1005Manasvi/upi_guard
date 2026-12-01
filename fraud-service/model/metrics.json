@@ -1,34 +1,35 @@
 {
-  "model_version": "xgb-20261129-2043",
+  "model_version": "xgb-20261130-2112",
+  "split": "time: oldest 80% train, newest 20% test",
   "rows": {
     "train": 48000,
     "test": 12000,
     "fraud_rate": 0.0333
   },
-  "roc_auc": 0.9692,
-  "pr_auc": 0.8893,
+  "roc_auc": 0.9669,
+  "pr_auc": 0.8818,
   "at_review_threshold": {
     "threshold": 0.5,
-    "precision": 0.9224,
-    "recall": 0.7744,
-    "flagged_share": 0.0279
+    "precision": 0.9038,
+    "recall": 0.7769,
+    "flagged_share": 0.0286
   },
   "at_block_threshold": {
     "threshold": 0.9,
-    "precision": 0.9846,
-    "recall": 0.6391,
-    "flagged_share": 0.0216
+    "precision": 0.9722,
+    "recall": 0.614,
+    "flagged_share": 0.021
   },
   "mean_abs_shap": {
-    "amount_vs_avg": 0.8288,
-    "balance_used_ratio": 0.7726,
-    "receiver_distinct_senders_24h": 0.6258,
-    "receiver_account_age_days": 0.5958,
-    "new_receiver": 0.4694,
-    "amount_rupees": 0.4009,
-    "sender_tx_count_1h": 0.2224,
-    "sender_account_age_days": 0.1543,
-    "sender_tx_count_30d": 0.1502,
-    "hour_ist": 0.0987
+    "balance_used_ratio": 0.816,
+    "amount_vs_avg": 0.807,
+    "receiver_distinct_senders_24h": 0.6464,
+    "receiver_account_age_days": 0.6053,
+    "new_receiver": 0.4892,
+    "amount_rupees": 0.429,
+    "sender_tx_count_1h": 0.2075,
+    "sender_account_age_days": 0.1568,
+    "sender_tx_count_30d": 0.1343,
+    "hour_ist": 0.1255
   }
 }
